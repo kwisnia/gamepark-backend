@@ -1,31 +1,32 @@
 package awsconf
 
 import (
+	"context"
 	"fmt"
-	"github.com/aws/aws-sdk-go/aws"
-	"github.com/aws/aws-sdk-go/aws/credentials"
-	"github.com/aws/aws-sdk-go/aws/session"
+	awsconfig "github.com/aws/aws-sdk-go-v2/config"
+	"github.com/aws/aws-sdk-go-v2/credentials"
+	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/kwisnia/inzynierka-backend/internal/pkg/config"
 )
 
-var AWSSession *session.Session
+var S3Client *s3.Client
+var AWSRegion string
 
 func ConnectAws() {
-	AccessKeyID := config.GetEnv("AWS_ACCESS_KEY_ID")
-	SecretAccessKey := config.GetEnv("AWS_SECRET_ACCESS_KEY")
-	MyRegion := config.GetEnv("AWS_REGION")
-	fmt.Println("region", MyRegion)
-	sess, err := session.NewSession(
-		&aws.Config{
-			Region: aws.String(MyRegion),
-			Credentials: credentials.NewStaticCredentials(
-				AccessKeyID,
-				SecretAccessKey,
-				"", // a token will be created when the session it's used.
-			),
-		})
+	accessKeyID := config.GetEnv("AWS_ACCESS_KEY_ID")
+	secretAccessKey := config.GetEnv("AWS_SECRET_ACCESS_KEY")
+	AWSRegion = config.GetEnv("AWS_REGION")
+	fmt.Println("region", AWSRegion)
+
+	cfg, err := awsconfig.LoadDefaultConfig(
+		context.Background(),
+		awsconfig.WithRegion(AWSRegion),
+		awsconfig.WithCredentialsProvider(
+			credentials.NewStaticCredentialsProvider(accessKeyID, secretAccessKey, ""),
+		),
+	)
 	if err != nil {
 		panic(err)
 	}
-	AWSSession = sess
+	S3Client = s3.NewFromConfig(cfg)
 }

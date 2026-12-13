@@ -1,47 +1,65 @@
 package uploader
 
 import (
+	"context"
 	"fmt"
-	"github.com/aws/aws-sdk-go/aws"
-	"github.com/aws/aws-sdk-go/service/s3/s3manager"
+	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/service/s3"
+	"github.com/aws/aws-sdk-go-v2/service/s3/types"
 	"github.com/google/uuid"
 	"github.com/kwisnia/inzynierka-backend/internal/pkg/config/awsconf"
+	"io"
 	"mime/multipart"
+	"net/http"
+	"path/filepath"
 	"strings"
 )
 
 func UploadFile(bucket string, file multipart.FileHeader) (string, error) {
+	if file.Size > 10_000_000 {
+		return "", fmt.Errorf("provided file is too big")
+	}
+
 	fileContent, err := file.Open()
-	defer func(fileContent multipart.File) {
-		err := fileContent.Close()
-		if err != nil {
-			fmt.Println(err)
-		}
-	}(fileContent)
 	if err != nil {
 		return "", err
 	}
-	awsUploader := s3manager.NewUploader(awsconf.AWSSession)
-	// check if file is an image
-	if !strings.HasPrefix(file.Header.Get("Content-Type"), "image/") {
+	defer func() {
+		if closeErr := fileContent.Close(); closeErr != nil {
+			fmt.Println(closeErr)
+		}
+	}()
+
+	headerBuf := make([]byte, 512)
+	n, err := fileContent.Read(headerBuf)
+	if err != nil && err != io.EOF {
+		return "", err
+	}
+	detectedType := http.DetectContentType(headerBuf[:n])
+	if !strings.HasPrefix(detectedType, "image/") {
 		return "", fmt.Errorf("invalid file type")
 	}
-	fmt.Println("file type", file.Header.Get("Content-Type"))
-	fmt.Println("file size", file.Size)
-	if file.Size > 10000000 {
-		return "", fmt.Errorf("provided file is too big")
+	if _, err := fileContent.Seek(0, io.SeekStart); err != nil {
+		return "", err
 	}
-	// get file extension
-	fileExtension := strings.Split(file.Filename, ".")[1]
-	uploadResult, err := awsUploader.Upload(&s3manager.UploadInput{
+
+	ext := strings.TrimPrefix(filepath.Ext(file.Filename), ".")
+	key := uuid.NewString()
+	if ext != "" {
+		key += "." + ext
+	}
+
+	_, err = awsconf.S3Client.PutObject(context.Background(), &s3.PutObjectInput{
 		Bucket:      aws.String(bucket),
-		Key:         aws.String(uuid.NewString() + "." + fileExtension),
-		ACL:         aws.String("public-read"),
+		Key:         aws.String(key),
+		ACL:         types.ObjectCannedACLPublicRead,
 		Body:        fileContent,
-		ContentType: aws.String(file.Header.Get("Content-Type")),
+		ContentType: aws.String(detectedType),
 	})
 	if err != nil {
 		return "", err
 	}
-	return uploadResult.Location, nil
+
+	location := fmt.Sprintf("https://%s.s3.%s.amazonaws.com/%s", bucket, awsconf.AWSRegion, key)
+	return location, nil
 }
