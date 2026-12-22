@@ -1,0 +1,70 @@
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    command:
+      - postgres
+      - -c
+      - shared_buffers=128MB
+      - -c
+      - work_mem=4MB
+      - -c
+      - maintenance_work_mem=32MB
+      - -c
+      - max_connections=40
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-gamepark}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
+      POSTGRES_DB: ${POSTGRES_DB:-gamepark}
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-gamepark} -d ${POSTGRES_DB:-gamepark}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  api:
+    build: .
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      GIN_MODE: release
+      PORT: "8080"
+      DATABASE_URL: postgres://${POSTGRES_USER:-gamepark}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}@db:5432/${POSTGRES_DB:-gamepark}?sslmode=disable
+      JWT_SECRET: ${JWT_SECRET:?JWT_SECRET is required}
+      ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:?ALLOWED_ORIGINS is required}
+      IGDB_CLIENT_ID: ${IGDB_CLIENT_ID:-}
+      IGDB_ACCESS_TOKEN: ${IGDB_ACCESS_TOKEN:-}
+      ENABLE_IGDB_WEBHOOKS: ${ENABLE_IGDB_WEBHOOKS:-false}
+      WEBHOOK_SECRET: ${WEBHOOK_SECRET:-}
+      API_PUBLIC_URL: https://${API_DOMAIN:-gamepark-api.duckdns.org}
+      UPLOAD_DIR: /data/uploads
+      UPLOAD_PUBLIC_URL: https://${API_DOMAIN:-gamepark-api.duckdns.org}/uploads
+    volumes:
+      - uploads_data:/data/uploads
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on:
+      - api
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      API_DOMAIN: ${API_DOMAIN:-gamepark-api.duckdns.org}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - uploads_data:/srv/uploads:ro
+      - caddy_data:/data
+      - caddy_config:/config
+
+volumes:
+  pg_data:
+  uploads_data:
+  caddy_data:
+  caddy_config:

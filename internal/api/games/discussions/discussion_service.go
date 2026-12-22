@@ -3,6 +3,7 @@ package discussions
 import (
 	"errors"
 	"fmt"
+
 	"github.com/kwisnia/inzynierka-backend/internal/api/achievements"
 	"github.com/kwisnia/inzynierka-backend/internal/api/achievements/dispatcher"
 	"github.com/kwisnia/inzynierka-backend/internal/api/dashboard/activity"
@@ -10,9 +11,10 @@ import (
 	"github.com/kwisnia/inzynierka-backend/internal/api/games/discussions/posts"
 	"github.com/kwisnia/inzynierka-backend/internal/api/schema"
 	"github.com/kwisnia/inzynierka-backend/internal/api/user"
-	"github.com/microcosm-cc/bluemonday"
+	"github.com/kwisnia/inzynierka-backend/internal/pkg/config/database"
+	"github.com/kwisnia/inzynierka-backend/internal/pkg/sanitizer"
 	"gorm.io/gorm"
-	"regexp"
+	"gorm.io/gorm/clause"
 )
 
 type DiscussionForm struct {
@@ -41,33 +43,26 @@ type DiscussionWithGameDetails struct {
 	PostsCount int64                 `json:"postsCount"`
 }
 
-var policy = bluemonday.UGCPolicy()
-
 func CreateDiscussion(userID uint, game string, discussionForm DiscussionForm) (*schema.GameDiscussion, error) {
-	policy.AllowAttrs("data-youtube-video").OnElements("div")
-	policy.AllowElements("iframe")
-	policy.AllowAttrs("width").Matching(bluemonday.Number).OnElements("iframe")
-	policy.AllowAttrs("height").Matching(bluemonday.Number).OnElements("iframe")
-	policy.AllowAttrs("src").OnElements("iframe")
-	policy.AllowAttrs("frameborder").Matching(bluemonday.Number).OnElements("iframe")
-	policy.AllowAttrs("allow").Matching(regexp.MustCompile(`[a-z; -]*`)).OnElements("iframe")
-	policy.AllowAttrs("allowfullscreen").OnElements("iframe")
-
-	userCheck := user.GetBasicUserDetailsByID(userID)
-	if userCheck == nil {
+	if _, err := games.GetGameIDBySlug(game); err != nil {
+		return nil, err
+	}
+	if !user.ExistsByID(userID) {
 		return nil, fmt.Errorf("user not found")
 	}
 	discussion := schema.GameDiscussion{
 		Title:     discussionForm.Title,
-		Body:      policy.Sanitize(discussionForm.Body),
+		Body:      sanitizer.SanitizeHTML(discussionForm.Body),
 		Game:      game,
 		CreatorID: userID,
 	}
-	if err := Save(&discussion); err != nil {
-		return nil, err
-	}
-	err := activity.CreateNewActivity(userID, activity.NewDiscussion, map[string]interface{}{
-		"discussionID": discussion.ID,
+	err := database.DB.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Create(&discussion).Error; err != nil {
+			return err
+		}
+		return activity.CreateNewActivityWithTx(tx, userID, activity.NewDiscussion, map[string]interface{}{
+			"discussionID": discussion.ID,
+		})
 	})
 	if err != nil {
 		return nil, err
@@ -83,39 +78,55 @@ func CreateDiscussion(userID uint, game string, discussionForm DiscussionForm) (
 }
 
 func GetDiscussionsForUser(pageSize int, page int, username string, userID uint) ([]DiscussionWithGameDetails, error) {
-	discussionCreator := user.GetBasicUserDetailsByUsername(username)
-	if discussionCreator == nil {
+	creatorID, err := user.GetIDByUsername(username)
+	if err != nil {
 		return nil, fmt.Errorf("user not found")
 	}
 	offset := (page - 1) * pageSize
-	discussions, err := GetByUserID(discussionCreator.ID, pageSize, offset)
+	discussions, err := GetByUserID(creatorID, pageSize, offset)
+	if err != nil {
+		return nil, err
+	}
+	if len(discussions) == 0 {
+		return []DiscussionWithGameDetails{}, nil
+	}
+
+	discIDs := make([]uint, len(discussions))
+	slugSet := make(map[string]struct{}, len(discussions))
+	slugs := make([]string, 0, len(discussions))
+	for i, d := range discussions {
+		discIDs[i] = d.ID
+		if _, ok := slugSet[d.Game]; !ok {
+			slugSet[d.Game] = struct{}{}
+			slugs = append(slugs, d.Game)
+		}
+	}
+
+	gamesMap, err := games.GetGameShortInfosBySlugs(slugs)
+	if err != nil {
+		return nil, err
+	}
+	scoresMap, err := GetScoresByUserAndDiscussions(userID, discIDs)
+	if err != nil {
+		return nil, err
+	}
+	postsCountsMap, err := posts.GetPostsCountsForDiscussions(discIDs)
+	if err != nil {
+		return nil, err
+	}
+
 	discussionsWithGameDetails := make([]DiscussionWithGameDetails, len(discussions))
 	for i, discussion := range discussions {
-		game, err := games.GetGameShortInfoBySlug(discussion.Game)
-		if err != nil {
-			return nil, err
-		}
-		score, err := GetScoreByUserAndDiscussion(userID, discussion.ID)
-		if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
-			return nil, err
-		}
-		scoreValue := 0
-		if score != nil {
-			scoreValue = score.Score
-		}
-		postsCount, err := posts.GetPostsCountForDiscussion(discussion.ID)
-		if err != nil {
-			return nil, err
+		gameDetails, ok := gamesMap[discussion.Game]
+		if !ok {
+			return nil, gorm.ErrRecordNotFound
 		}
 		discussionsWithGameDetails[i] = DiscussionWithGameDetails{
 			GameDiscussion: discussion,
-			Game:           game,
-			UserScore:      scoreValue,
-			PostsCount:     postsCount,
+			Game:           gameDetails,
+			UserScore:      scoresMap[discussion.ID],
+			PostsCount:     postsCountsMap[discussion.ID],
 		}
-	}
-	if err != nil {
-		return nil, err
 	}
 	return discussionsWithGameDetails, nil
 }
@@ -137,13 +148,15 @@ func GetDiscussionWithGameDetails(discussionID uint, userID uint) (*DiscussionWi
 	if err != nil {
 		return nil, err
 	}
-	score, err := GetScoreByUserAndDiscussion(userID, discussion.ID)
-	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
-		return nil, err
-	}
 	scoreValue := 0
-	if score != nil {
-		scoreValue = score.Score
+	if userID > 0 {
+		score, err := GetScoreByUserAndDiscussion(userID, discussion.ID)
+		if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, err
+		}
+		if score != nil {
+			scoreValue = score.Score
+		}
 	}
 	postsCount, err := posts.GetPostsCountForDiscussion(discussion.ID)
 	if err != nil {
@@ -162,29 +175,45 @@ func GetDiscussionsForGame(pageSize int, page int, game string, userID uint) ([]
 	if err != nil {
 		return nil, err
 	}
+	if len(discussions) == 0 {
+		return []DiscussionListItemWithUserDetails{}, nil
+	}
+
+	discIDs := make([]uint, len(discussions))
+	userIDSet := make(map[uint]struct{}, len(discussions))
+	userIDs := make([]uint, 0, len(discussions))
+	for i, d := range discussions {
+		discIDs[i] = d.ID
+		if _, ok := userIDSet[d.CreatorID]; !ok {
+			userIDSet[d.CreatorID] = struct{}{}
+			userIDs = append(userIDs, d.CreatorID)
+		}
+	}
+
+	usersMap, err := user.GetBasicUserDetailsByIDs(userIDs)
+	if err != nil {
+		return nil, err
+	}
+	scoresMap, err := GetScoresByUserAndDiscussions(userID, discIDs)
+	if err != nil {
+		return nil, err
+	}
+	postsCountsMap, err := posts.GetPostsCountsForDiscussions(discIDs)
+	if err != nil {
+		return nil, err
+	}
+
 	discussionsWithUserDetails := make([]DiscussionListItemWithUserDetails, len(discussions))
 	for i, discussion := range discussions {
-		userDetails := user.GetBasicUserDetailsByID(discussion.CreatorID)
-		if userDetails == nil {
+		userDetails, ok := usersMap[discussion.CreatorID]
+		if !ok {
 			return nil, fmt.Errorf("user not found")
-		}
-		score, err := GetScoreByUserAndDiscussion(userID, discussion.ID)
-		if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
-			return nil, err
-		}
-		scoreValue := 0
-		if score != nil {
-			scoreValue = score.Score
-		}
-		postsCount, err := posts.GetPostsCountForDiscussion(discussion.ID)
-		if err != nil {
-			return nil, err
 		}
 		discussionsWithUserDetails[i] = DiscussionListItemWithUserDetails{
 			GameDiscussionListItem: discussion,
-			User:                   *userDetails,
-			UserScore:              scoreValue,
-			PostsCount:             postsCount,
+			User:                   userDetails,
+			UserScore:              scoresMap[discussion.ID],
+			PostsCount:             postsCountsMap[discussion.ID],
 		}
 	}
 
@@ -200,13 +229,15 @@ func GetDiscussionByID(id uint, userID uint) (*DiscussionWithUserDetails, error)
 	if userDetails == nil {
 		return nil, fmt.Errorf("user not found")
 	}
-	score, err := GetScoreByUserAndDiscussion(userID, discussion.ID)
-	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
-		return nil, err
-	}
 	scoreValue := 0
-	if score != nil {
-		scoreValue = score.Score
+	if userID > 0 {
+		score, err := GetScoreByUserAndDiscussion(userID, discussion.ID)
+		if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, err
+		}
+		if score != nil {
+			scoreValue = score.Score
+		}
 	}
 	postsCount, err := posts.GetPostsCountForDiscussion(discussion.ID)
 	if err != nil {
@@ -229,20 +260,14 @@ func DeleteDiscussion(id uint, userID uint) error {
 	if discussion.CreatorID != userID {
 		return fmt.Errorf("user is not creator of discussion")
 	}
-	err = Delete(discussion)
-	if err != nil {
-		return err
-	}
-	return nil
+	return Delete(discussion)
 }
 
 func ScoreDiscussion(userID uint, discussionID uint, score int) error {
-	_, err := GetByID(discussionID)
-	if err != nil {
+	if _, err := GetByID(discussionID); err != nil {
 		return err
 	}
-	userDetails := user.GetBasicUserDetailsByID(userID)
-	if userDetails == nil {
+	if !user.ExistsByID(userID) {
 		return fmt.Errorf("user not found")
 	}
 	if score > 0 {
@@ -252,25 +277,27 @@ func ScoreDiscussion(userID uint, discussionID uint, score int) error {
 	} else {
 		return nil
 	}
-	scoredDiscussion, err := GetScoreByUserAndDiscussion(userID, discussionID)
-	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
-		return err
-	}
-	if scoredDiscussion != nil {
-		err = DeleteScore(scoredDiscussion)
-		if err != nil {
+
+	return database.DB.Transaction(func(tx *gorm.DB) error {
+		var existing schema.DiscussionScore
+		err := tx.Where("user_id = ? AND discussion_id = ?", userID, discussionID).First(&existing).Error
+		if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
 			return err
 		}
-		if scoredDiscussion.Score == score {
-			return nil
+		if err == nil {
+			if err := tx.Where("user_id = ? AND discussion_id = ?", existing.UserID, existing.DiscussionID).Delete(&existing).Error; err != nil {
+				return err
+			}
+			if existing.Score == score {
+				return nil
+			}
 		}
-	}
-	err = CreateDiscussionScore(&schema.DiscussionScore{
-		DiscussionID: discussionID,
-		UserID:       userID,
-		Score:        score,
+		return tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&schema.DiscussionScore{
+			DiscussionID: discussionID,
+			UserID:       userID,
+			Score:        score,
+		}).Error
 	})
-	return nil
 }
 
 func DeleteScore(score *schema.DiscussionScore) error {

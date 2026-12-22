@@ -1,10 +1,12 @@
 package database
 
 import (
+	"log"
+	"time"
+
 	"github.com/kwisnia/inzynierka-backend/internal/pkg/config"
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
-	"log"
 )
 
 var DB *gorm.DB
@@ -14,18 +16,20 @@ func SetupDB() {
 	if dsn == "" {
 		log.Fatal("DATABASE_URL is not set")
 	}
-	//newLogger := logger.New(
-	//	log.New(os.Stdout, "\r\n", log.LstdFlags), // io writer,
-	//	logger.Config{
-	//		SlowThreshold:             time.Second, // Slow SQL threshold
-	//		LogLevel:                  logger.Info, // Log level
-	//		IgnoreRecordNotFoundError: true,        // Ignore ErrRecordNotFound error for logger
-	//		Colorful:                  false,       // Disable color
-	//	},
-	//)
-	db, err := gorm.Open(postgres.Open(dsn), &gorm.Config{})
+	db, err := gorm.Open(postgres.Open(dsn), &gorm.Config{
+		PrepareStmt:            true,
+		SkipDefaultTransaction: true,
+	})
 	if err != nil {
 		panic(err)
 	}
+	sqlDB, err := db.DB()
+	if err != nil {
+		panic(err)
+	}
+	sqlDB.SetMaxOpenConns(20)
+	sqlDB.SetMaxIdleConns(10)
+	sqlDB.SetConnMaxLifetime(30 * time.Minute)
+	sqlDB.SetConnMaxIdleTime(5 * time.Minute)
 	DB = db
 }

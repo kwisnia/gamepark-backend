@@ -1,7 +1,8 @@
 package crypto
 
 import (
-	"github.com/golang-jwt/jwt/v4"
+	"errors"
+	"github.com/golang-jwt/jwt/v5"
 	config_loader "github.com/kwisnia/inzynierka-backend/internal/pkg/config"
 	"golang.org/x/crypto/bcrypt"
 	"log"
@@ -9,18 +10,17 @@ import (
 	"time"
 )
 
-const oneYear = time.Hour * 24 * 365
+const tokenDuration = time.Hour * 24 * 30
 
 type JwtClaims struct {
 	jwt.RegisteredClaims
 	Username string
 	UserID   uint
-	Exp      int64
 }
 
 func HashAndSalt(pwd string) string {
 	bytePwd := []byte(pwd)
-	hash, err := bcrypt.GenerateFromPassword(bytePwd, bcrypt.MinCost)
+	hash, err := bcrypt.GenerateFromPassword(bytePwd, bcrypt.DefaultCost)
 	if err != nil {
 		log.Println(err)
 	}
@@ -36,28 +36,46 @@ func ComparePasswords(hashedPwd string, plainPwd string) bool {
 
 func CreateToken(username string, userID uint) (string, error) {
 	secret := config_loader.GetEnv("JWT_SECRET")
-	var err error
+	if secret == "" {
+		return "", errors.New("JWT_SECRET is not set")
+	}
+	now := time.Now()
 	accessTokenClaims := JwtClaims{
+		RegisteredClaims: jwt.RegisteredClaims{
+			IssuedAt:  jwt.NewNumericDate(now),
+			ExpiresAt: jwt.NewNumericDate(now.Add(tokenDuration)),
+		},
 		Username: username,
-		Exp:      time.Now().Add(oneYear).Unix(),
 		UserID:   userID,
 	}
 	accessToken := jwt.NewWithClaims(jwt.SigningMethodHS512, accessTokenClaims)
 	token, err := accessToken.SignedString([]byte(secret))
 	if err != nil {
-		return "error creating token", err
+		return "", err
 	}
 	return token, nil
 }
 
 func ValidateToken(tokenString string) (*string, *uint, bool) {
 	secret := config_loader.GetEnv("JWT_SECRET")
-	jwtString := strings.Split(tokenString, "Bearer ")[1]
-	token, err := jwt.ParseWithClaims(jwtString, &JwtClaims{}, func(token *jwt.Token) (interface{}, error) {
-		return []byte(secret), nil
-	})
-	if err != nil {
+	if secret == "" || !strings.HasPrefix(tokenString, "Bearer ") {
 		return nil, nil, false
 	}
-	return &token.Claims.(*JwtClaims).Username, &token.Claims.(*JwtClaims).UserID, token.Valid
+	jwtString := strings.TrimPrefix(tokenString, "Bearer ")
+	token, err := jwt.ParseWithClaims(
+		jwtString,
+		&JwtClaims{},
+		func(token *jwt.Token) (any, error) {
+			return []byte(secret), nil
+		},
+		jwt.WithValidMethods([]string{jwt.SigningMethodHS512.Alg()}),
+	)
+	if err != nil || !token.Valid {
+		return nil, nil, false
+	}
+	claims, ok := token.Claims.(*JwtClaims)
+	if !ok {
+		return nil, nil, false
+	}
+	return &claims.Username, &claims.UserID, true
 }

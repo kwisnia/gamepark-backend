@@ -3,18 +3,19 @@ package chat
 import (
 	"encoding/json"
 	"fmt"
+	"log"
+
 	"github.com/kwisnia/inzynierka-backend/internal/api/user"
 	"github.com/kwisnia/inzynierka-backend/internal/api/user/userschema"
-	"log"
 )
 
 func GetChatHistory(requestingUser uint, secondUser string, pageSize int, page int) ([]userschema.Message, error) {
-	secondParticipant := user.GetByUsername(secondUser)
-	if secondParticipant == nil {
+	secondUserID, err := user.GetIDByUsername(secondUser)
+	if err != nil {
 		return nil, fmt.Errorf("user not found")
 	}
 	offset := pageSize * (page - 1)
-	return GetMessagesBetweenUsers(pageSize, offset, requestingUser, secondParticipant.ID)
+	return GetMessagesBetweenUsers(pageSize, offset, requestingUser, secondUserID)
 }
 
 func GetUsersChatReceivers(userID uint) ([]user.BasicUserDetails, error) {
@@ -22,27 +23,35 @@ func GetUsersChatReceivers(userID uint) ([]user.BasicUserDetails, error) {
 	if err != nil {
 		return nil, err
 	}
-	var users []user.BasicUserDetails
-	for _, uniqueUser := range uniqueUsers {
-		userDetails := user.GetBasicUserDetailsByID(uniqueUser)
-		if userDetails == nil {
-			return nil, err
+	if len(uniqueUsers) == 0 {
+		return []user.BasicUserDetails{}, nil
+	}
+	usersMap, err := user.GetBasicUserDetailsByIDs(uniqueUsers)
+	if err != nil {
+		return nil, err
+	}
+	users := make([]user.BasicUserDetails, 0, len(uniqueUsers))
+	for _, uid := range uniqueUsers {
+		if details, ok := usersMap[uid]; ok {
+			users = append(users, details)
 		}
-		users = append(users, *userDetails)
 	}
 	return users, nil
 }
 
-func SaveNewMessage(creator uint, form MessageForm) error {
+func SaveNewMessage(creator uint, form MessageForm) (*userschema.Message, error) {
 	msg := userschema.Message{
 		SenderID:   creator,
 		ReceiverID: form.Receiver,
 		Content:    form.Content,
 	}
-	return CreateMessage(msg)
+	if err := CreateMessage(&msg); err != nil {
+		return nil, err
+	}
+	return &msg, nil
 }
 
-func PrepareWebSocketMessage(sender uint, content string) ([]byte, error) {
+func PrepareWebSocketMessage(sender uint, msg *userschema.Message) ([]byte, error) {
 	userDetails := user.GetBasicUserDetailsByID(sender)
 	if userDetails == nil {
 		log.Println("User not found")
@@ -50,7 +59,8 @@ func PrepareWebSocketMessage(sender uint, content string) ([]byte, error) {
 	}
 	receiverMessage := map[string]any{
 		"sender":      userDetails,
-		"content":     content,
+		"content":     msg.Content,
+		"message":     msg,
 		"messageType": "chatMessage",
 	}
 	return json.Marshal(receiverMessage)

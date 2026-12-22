@@ -23,8 +23,6 @@ type SocketMessage struct {
 var ClientHub = newHub()
 
 func CreateConnection(w http.ResponseWriter, r *http.Request, userID uint) error {
-	fmt.Println(len(ClientHub.clients))
-
 	conn, err := upgrader.Upgrade(w, r, nil)
 	if err != nil {
 		log.Println(err)
@@ -33,8 +31,6 @@ func CreateConnection(w http.ResponseWriter, r *http.Request, userID uint) error
 	client := &Client{hub: ClientHub, conn: conn, send: make(chan []byte, 256), userID: userID}
 	client.hub.register <- client
 
-	// Allow collection of memory referenced by the caller by doing all work in
-	// new goroutines.
 	go client.writePump()
 	go client.readPump()
 	return nil
@@ -50,8 +46,4 @@ func VerifyIncomingMessage(message []byte) (*SocketMessage, error) {
 		return nil, fmt.Errorf("invalid message type")
 	}
 	return &parsedMessage, nil
-}
-
-func GetConnections() map[uint]*Client {
-	return ClientHub.clients
 }

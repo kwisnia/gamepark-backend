@@ -2,6 +2,8 @@ package achievements
 
 import (
 	"github.com/kwisnia/inzynierka-backend/internal/pkg/config/database"
+	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 func GetByID(id uint) (Achievement, error) {
@@ -23,12 +25,21 @@ func GetNotCompletedAchievementsForType(userID uint, conditionType ConditionType
 	return achievements
 }
 
-func CreateAchievementCompletion(userID uint, achievementID uint) error {
-	achievementCompletion := AchievementCompletion{
-		UserID:        userID,
-		AchievementID: achievementID,
-	}
-	return database.DB.Create(&achievementCompletion).Error
+func CreateAchievementCompletion(userID uint, achievementID uint) (bool, error) {
+	created := false
+	err := database.DB.Transaction(func(tx *gorm.DB) error {
+		achievementCompletion := AchievementCompletion{
+			UserID:        userID,
+			AchievementID: achievementID,
+		}
+		res := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&achievementCompletion)
+		if res.Error != nil {
+			return res.Error
+		}
+		created = res.RowsAffected > 0
+		return nil
+	})
+	return created, err
 }
 
 func getAchievementsScoreForUser(userID uint) int {

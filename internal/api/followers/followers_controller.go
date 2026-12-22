@@ -1,9 +1,10 @@
 package followers
 
 import (
-	"github.com/gin-gonic/gin"
 	"net/http"
-	"strconv"
+
+	"github.com/gin-gonic/gin"
+	"github.com/kwisnia/inzynierka-backend/internal/pkg/pagination"
 )
 
 func FollowUserHandler(c *gin.Context) {
@@ -38,17 +39,13 @@ func UnfollowUserHandler(c *gin.Context) {
 
 func GetUserFollowersHandler(c *gin.Context) {
 	username := c.Param("userName")
-	pageSize, err := strconv.Atoi(c.DefaultQuery("pageSize", "50"))
+	viewerID := c.GetUint("userID")
+	pageSize, page, err := pagination.Parse(c, 50)
 	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"message": "Invalid page size"})
+		c.JSON(http.StatusBadRequest, gin.H{"message": err.Error()})
 		return
 	}
-	page, err := strconv.Atoi(c.DefaultQuery("page", "1"))
-	if err != nil || page < 1 {
-		c.JSON(http.StatusBadRequest, gin.H{"message": "Invalid after"})
-		return
-	}
-	followers, err := GetUserFollowers(username, pageSize, page)
+	followers, err := GetUserFollowers(username, pageSize, page, viewerID)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{
 			"error": err.Error(),
@@ -60,17 +57,13 @@ func GetUserFollowersHandler(c *gin.Context) {
 
 func GetUserFollowingHandler(c *gin.Context) {
 	username := c.Param("userName")
-	pageSize, err := strconv.Atoi(c.DefaultQuery("pageSize", "50"))
+	viewerID := c.GetUint("userID")
+	pageSize, page, err := pagination.Parse(c, 50)
 	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"message": "Invalid page size"})
+		c.JSON(http.StatusBadRequest, gin.H{"message": err.Error()})
 		return
 	}
-	page, err := strconv.Atoi(c.DefaultQuery("page", "1"))
-	if err != nil || page < 1 {
-		c.JSON(http.StatusBadRequest, gin.H{"message": "Invalid after"})
-		return
-	}
-	following, err := GetUserFollowing(username, pageSize, page)
+	following, err := GetUserFollowing(username, pageSize, page, viewerID)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{
 			"error": err.Error(),

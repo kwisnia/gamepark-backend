@@ -1,24 +1,32 @@
+//go:build ignore
+
 package main
 
 import (
+	"log"
+	"strings"
+
 	"github.com/joho/godotenv"
 	"github.com/kwisnia/inzynierka-backend/internal/api/achievements"
+	"github.com/kwisnia/inzynierka-backend/internal/pkg/config"
 	"github.com/kwisnia/inzynierka-backend/internal/pkg/config/database"
-	"log"
 )
 
 func main() {
-	err := godotenv.Load()
-	if err != nil {
-		log.Fatal("Error loading .env file")
+	if err := godotenv.Load(); err != nil {
+		log.Printf("Warning: .env file not loaded (%v); using environment variables", err)
 	}
 	database.SetupDB()
 	db := database.DB
+	iconBase := strings.TrimRight(strings.TrimSpace(config.GetEnv("UPLOAD_PUBLIC_URL")), "/")
+	if iconBase == "" {
+		iconBase = "https://gamepark-api.duckdns.org/uploads"
+	}
 	newAchievements := []achievements.Achievement{
 		{
 			Name:           "First review",
 			Description:    "Write your first review",
-			Icon:           "https://gamepark-images.s3.eu-central-1.amazonaws.com/star-badge.svg",
+			Icon:           iconBase + "/star-badge.svg",
 			Points:         10,
 			ConditionType:  achievements.ConditionTypeReviews,
 			ConditionValue: 1,
@@ -27,7 +35,7 @@ func main() {
 			Name:           "First discussion",
 			Description:    "Create your first discussion",
 			ConditionType:  achievements.ConditionTypeDiscussions,
-			Icon:           "https://gamepark-images.s3.eu-central-1.amazonaws.com/bolt-badge.svg",
+			Icon:           iconBase + "/bolt-badge.svg",
 			Points:         10,
 			ConditionValue: 1,
 		},
@@ -35,7 +43,7 @@ func main() {
 			Name:           "First helpful",
 			Description:    "Mark someone's review as helpful for the first time",
 			ConditionType:  achievements.ConditionTypeHelpfuls,
-			Icon:           "https://gamepark-images.s3.eu-central-1.amazonaws.com/heart-badge.svg",
+			Icon:           iconBase + "/heart-badge.svg",
 			Points:         5,
 			ConditionValue: 1,
 		},
@@ -43,7 +51,7 @@ func main() {
 			ConditionType:  achievements.ConditionTypeLists,
 			Name:           "First list",
 			Description:    "Create your first list",
-			Icon:           "https://gamepark-images.s3.eu-central-1.amazonaws.com/diamond-badge.svg",
+			Icon:           iconBase + "/diamond-badge.svg",
 			Points:         5,
 			ConditionValue: 1,
 		},
@@ -51,7 +59,7 @@ func main() {
 			ConditionType:  achievements.ConditionTypePosts,
 			Name:           "First post",
 			Description:    "Write your first post",
-			Icon:           "https://gamepark-images.s3.eu-central-1.amazonaws.com/like-badge.svg",
+			Icon:           iconBase + "/like-badge.svg",
 			Points:         5,
 			ConditionValue: 1,
 		},

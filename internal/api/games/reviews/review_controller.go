@@ -1,10 +1,11 @@
 package reviews
 
 import (
-	"fmt"
-	"github.com/gin-gonic/gin"
 	"net/http"
 	"strconv"
+
+	"github.com/gin-gonic/gin"
+	"github.com/kwisnia/inzynierka-backend/internal/pkg/pagination"
 )
 
 type ReviewForm struct {
@@ -61,14 +62,9 @@ func DeleteReviewHandler(c *gin.Context) {
 func GetReviewsForGameHandler(c *gin.Context) {
 	gameSlug := c.Param("slug")
 	userID := c.GetUint("userID")
-	pageSize, err := strconv.Atoi(c.DefaultQuery("pageSize", "50"))
+	pageSize, page, err := pagination.Parse(c, 50)
 	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"message": "Invalid page size"})
-		return
-	}
-	page, err := strconv.Atoi(c.DefaultQuery("page", "1"))
-	if err != nil || page < 1 {
-		c.JSON(http.StatusBadRequest, gin.H{"message": "Invalid after"})
+		c.JSON(http.StatusBadRequest, gin.H{"message": err.Error()})
 		return
 	}
 	filters := c.QueryArray("filters")
@@ -76,7 +72,6 @@ func GetReviewsForGameHandler(c *gin.Context) {
 	for i, filter := range filters {
 		parsedFilters[i], err = strconv.Atoi(filter)
 		if err != nil {
-			fmt.Println(err)
 			c.JSON(http.StatusBadRequest, gin.H{"message": "Invalid filter"})
 			return
 		}
@@ -92,14 +87,9 @@ func GetReviewsForGameHandler(c *gin.Context) {
 func GetReviewsForUserHandler(c *gin.Context) {
 	username := c.Param("userName")
 	userID := c.GetUint("userID")
-	pageSize, err := strconv.Atoi(c.DefaultQuery("pageSize", "50"))
+	pageSize, page, err := pagination.Parse(c, 50)
 	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"message": "Invalid page size"})
-		return
-	}
-	page, err := strconv.Atoi(c.DefaultQuery("page", "1"))
-	if err != nil || page < 1 {
-		c.JSON(http.StatusBadRequest, gin.H{"message": "Invalid after"})
+		c.JSON(http.StatusBadRequest, gin.H{"message": err.Error()})
 		return
 	}
 	filters := c.QueryArray("filters")
@@ -107,12 +97,19 @@ func GetReviewsForUserHandler(c *gin.Context) {
 	for i, filter := range filters {
 		parsedFilters[i], err = strconv.Atoi(filter)
 		if err != nil {
-			fmt.Println(err)
 			c.JSON(http.StatusBadRequest, gin.H{"message": "Invalid filter"})
 			return
 		}
 	}
 	reviews, err := GetReviewsForUser(pageSize, page, parsedFilters, username, userID)
+	if err != nil {
+		if err.Error() == "user not found" {
+			c.JSON(http.StatusNotFound, gin.H{"message": err.Error()})
+			return
+		}
+		c.JSON(http.StatusInternalServerError, gin.H{"message": err.Error()})
+		return
+	}
 	c.JSON(http.StatusOK, reviews)
 }
 

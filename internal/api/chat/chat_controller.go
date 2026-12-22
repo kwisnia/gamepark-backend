@@ -1,9 +1,10 @@
 package chat
 
 import (
-	"github.com/gin-gonic/gin"
 	"net/http"
-	"strconv"
+
+	"github.com/gin-gonic/gin"
+	"github.com/kwisnia/inzynierka-backend/internal/pkg/pagination"
 )
 
 type MessageForm struct {
@@ -12,19 +13,14 @@ type MessageForm struct {
 }
 
 func GetChatHistoryHandler(c *gin.Context) {
-	gameSlug := c.Param("user")
+	otherUser := c.Param("user")
 	userID := c.GetUint("userID")
-	pageSize, err := strconv.Atoi(c.DefaultQuery("pageSize", "50"))
+	pageSize, page, err := pagination.Parse(c, 50)
 	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"message": "Invalid page size"})
+		c.JSON(http.StatusBadRequest, gin.H{"message": err.Error()})
 		return
 	}
-	page, err := strconv.Atoi(c.DefaultQuery("page", "1"))
-	if err != nil || page < 1 {
-		c.JSON(http.StatusBadRequest, gin.H{"message": "Invalid after"})
-		return
-	}
-	messages, err := GetChatHistory(userID, gameSlug, pageSize, page)
+	messages, err := GetChatHistory(userID, otherUser, pageSize, page)
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"message": err.Error()})
 		return

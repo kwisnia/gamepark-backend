@@ -1,27 +1,26 @@
 package user
 
 import (
-	"fmt"
-	"github.com/gin-gonic/gin/binding"
-	"github.com/kwisnia/inzynierka-backend/internal/api/schema"
-	"github.com/kwisnia/inzynierka-backend/internal/api/user/userschema"
-	"mime/multipart"
 	"net/http"
-	"strconv"
 	"strings"
 
 	"github.com/gin-gonic/gin"
+	"github.com/gin-gonic/gin/binding"
+	"github.com/kwisnia/inzynierka-backend/internal/api/schema"
+	"github.com/kwisnia/inzynierka-backend/internal/api/user/userschema"
+	"github.com/kwisnia/inzynierka-backend/internal/pkg/pagination"
 	"github.com/kwisnia/inzynierka-backend/pkg/crypto"
+	"mime/multipart"
 )
 
 type LoginForm struct {
-	Username string `json:"username" binding:"required" binding:"min=3" binding:"max=30"`
-	Password string `json:"password" binding:"required" binding:"min=8" binding:"max=50"`
+	Username string `json:"username" binding:"required,min=3,max=30"`
+	Password string `json:"password" binding:"required,min=8,max=50"`
 }
 
 type RegisterForm struct {
 	LoginForm
-	DisplayName string `json:"displayName" binding:"required" binding:"min=3" binding:"max=30"`
+	DisplayName string `json:"displayName" binding:"required,min=3,max=30"`
 }
 
 type ProfileEditForm struct {
@@ -33,7 +32,7 @@ type ProfileEditForm struct {
 }
 
 type BannerPositionForm struct {
-	Position *float32 `json:"position" binding:"required" binding:"min=0" binding:"max=100"`
+	Position *float32 `json:"position" binding:"required,min=0,max=100"`
 }
 
 type DetailsResponse struct {
@@ -58,12 +57,11 @@ func RegisterUserHandler(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"message": err.Error()})
 		return
 	}
-	user := GetByUsername(form.Username)
-	if user != nil {
+	if _, err := GetIDByUsername(form.Username); err == nil {
 		c.JSON(http.StatusBadRequest, gin.H{"message": "Invalid username"})
 		return
 	}
-	user = &userschema.User{
+	user := &userschema.User{
 		Password: crypto.HashAndSalt(form.Password),
 		Username: form.Username,
 		UserProfile: userschema.UserProfile{
@@ -77,7 +75,10 @@ func RegisterUserHandler(c *gin.Context) {
 			Avatar:         true,
 		},
 	}
-	SaveNewUser(user)
+	if err := SaveNewUser(user); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"message": "Failed to create user"})
+		return
+	}
 	token, err := crypto.CreateToken(user.Username, user.ID)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"message": err.Error()})
@@ -93,7 +94,7 @@ func LoginUserHandler(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"message": err.Error()})
 		return
 	}
-	user := GetByUsername(strings.ToLower(form.Username))
+	user := GetAuthByUsername(strings.ToLower(form.Username))
 	if user == nil {
 		c.JSON(http.StatusUnauthorized, gin.H{"message": "Invalid username"})
 		return
@@ -123,7 +124,8 @@ func GetDetailsHandler(c *gin.Context) {
 
 func GetDetailsByUsernameHandler(c *gin.Context) {
 	userName := c.Param("userName")
-	user := GetBasicUserDetailsByUsername(userName)
+	viewerID := c.GetUint("userID")
+	user := GetBasicUserDetailsByUsername(userName, viewerID)
 	if user == nil {
 		c.JSON(http.StatusBadRequest, gin.H{"message": "Invalid user id"})
 		return
@@ -132,18 +134,14 @@ func GetDetailsByUsernameHandler(c *gin.Context) {
 }
 
 func GetUsersHandler(c *gin.Context) {
-	pageSize, err := strconv.Atoi(c.DefaultQuery("pageSize", "50"))
+	pageSize, page, err := pagination.Parse(c, 50)
 	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"message": "Invalid page size"})
-		return
-	}
-	page, err := strconv.Atoi(c.DefaultQuery("page", "1"))
-	if err != nil || page < 1 {
-		c.JSON(http.StatusBadRequest, gin.H{"message": "Invalid after"})
+		c.JSON(http.StatusBadRequest, gin.H{"message": err.Error()})
 		return
 	}
 	search := c.DefaultQuery("search", "")
-	users, err := GetUsers(pageSize, page, search)
+	viewerID := c.GetUint("userID")
+	users, err := GetUsers(pageSize, page, search, viewerID)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"message": err.Error()})
 		return
@@ -157,11 +155,9 @@ func UpdateUserProfileHandler(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"message": err.Error()})
 		return
 	}
-	fmt.Println(form)
 	userName := c.GetString("userName")
 	userID := c.GetUint("userID")
-	user := GetByUsername(userName)
-	if user == nil {
+	if !ExistsByID(userID) {
 		c.JSON(http.StatusBadRequest, gin.H{"message": "Invalid user id"})
 		return
 	}
@@ -183,13 +179,7 @@ func UpdateUserBannerPositionHandler(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"message": err.Error()})
 		return
 	}
-	userName := c.GetString("userName")
 	userID := c.GetUint("userID")
-	user := GetByUsername(userName)
-	if user == nil {
-		c.JSON(http.StatusBadRequest, gin.H{"message": "Invalid user id"})
-		return
-	}
 	err := UpdateUserBannerPosition(userID, *form.Position)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"message": err.Error()})

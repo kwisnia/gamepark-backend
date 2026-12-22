@@ -1,3 +1,5 @@
 api-config.yml
 tmp
 .env
+.env.prod
+uploads/

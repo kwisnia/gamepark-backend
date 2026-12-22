@@ -2,13 +2,13 @@ package games
 
 import (
 	"errors"
+	"time"
+
 	"github.com/kwisnia/igdb/v2"
 	"github.com/kwisnia/inzynierka-backend/internal/api/schema"
 	igdb2 "github.com/kwisnia/inzynierka-backend/internal/pkg/config/igdb"
 	"github.com/kwisnia/inzynierka-backend/pkg/slice_funcs"
 	"gorm.io/gorm"
-	"strings"
-	"time"
 )
 
 type GameWithSimilarGames struct {
@@ -17,9 +17,8 @@ type GameWithSimilarGames struct {
 }
 
 func GetGames(pageSize int, page int, filters []int, sort string, search string) ([]GameListElement, error) {
-	parsedSort := strings.Replace(sort, ".", " ", -1)
 	offset := (page - 1) * pageSize
-	games, err := GetPage(pageSize, offset, filters, parsedSort, search)
+	games, err := GetPage(pageSize, offset, filters, sort, search)
 	if err != nil {
 		return nil, err
 	}
@@ -35,13 +34,18 @@ func GetBySlug(slug string) (*GameWithSimilarGames, error) {
 	if err != nil {
 		return nil, err
 	}
-	similarGamesIds := make([]uint, len(similarGames))
-	for i, similarGame := range similarGames {
+	seen := make(map[uint]struct{}, len(similarGames))
+	similarGamesIds := make([]uint, 0, len(similarGames))
+	for _, similarGame := range similarGames {
+		otherID := similarGame.GameID
 		if similarGame.GameID == game.ID {
-			similarGamesIds[i] = similarGame.SimilarGameID
-		} else {
-			similarGamesIds[i] = similarGame.GameID
+			otherID = similarGame.SimilarGameID
 		}
+		if _, ok := seen[otherID]; ok {
+			continue
+		}
+		seen[otherID] = struct{}{}
+		similarGamesIds = append(similarGamesIds, otherID)
 	}
 	similarGamesShortInfo, err := GetGameShortInfosByIds(similarGamesIds)
 	if err != nil {
@@ -92,6 +96,9 @@ func fetchGame(gameId int, refetchGame bool) error {
 	if err != nil {
 		return err
 	}
+	if dbGame == nil {
+		return nil
+	}
 	if dbGame.ParentGameID != nil {
 		if err := fetchGame(int(*dbGame.ParentGameID), false); err != nil {
 			if errors.Is(err, igdb.ErrNoResults) {
@@ -122,50 +129,54 @@ func fetchGame(gameId int, refetchGame bool) error {
 }
 
 func prepareGame(gameId int, getParentVersion bool, refetchGame bool) (*schema.Game, error) {
-	dbGame := schema.Game{}
-	_, err := GetGameById(uint(gameId))
-	if (err != nil && errors.Is(err, gorm.ErrRecordNotFound)) || refetchGame {
-		var parentGameId *uint = nil
-		var versionParentId *uint = nil
-		opts := igdb.ComposeOptions(
-			igdb.SetFields("age_ratings.*", "artworks.*", "cover.*", "external_games.*", "involved_companies.*",
-				"platforms.*", "platforms.platform_logo.*", "release_dates.*", "screenshots.*", "videos.*", "*"),
-		)
-		game, err := igdb2.IgdbClient.Games.Get(gameId, opts)
-		if err != nil {
-			if !errors.Is(err, igdb.ErrNoResults) {
-				game, err = igdb2.IgdbClient.Games.Get(gameId, opts)
-			} else {
-				return nil, err
-			}
+	existingGame, dbErr := GetGameById(uint(gameId))
+	if dbErr == nil && !refetchGame {
+		return nil, nil
+	}
+	if dbErr != nil && !errors.Is(dbErr, gorm.ErrRecordNotFound) {
+		return nil, dbErr
+	}
+
+	var parentGameId *uint
+	var versionParentId *uint
+	opts := igdb.ComposeOptions(
+		igdb.SetFields("age_ratings.*", "artworks.*", "cover.*", "external_games.*", "involved_companies.*",
+			"platforms.*", "platforms.platform_logo.*", "release_dates.*", "screenshots.*", "videos.*", "*"),
+	)
+	game, err := igdb2.IgdbClient.Games.Get(gameId, opts)
+	if err != nil {
+		if errors.Is(err, igdb.ErrNoResults) {
+			return nil, err
 		}
-		if game.ParentGame != nil && game.ParentGame.ID != game.ID {
-			parentGameId = new(uint)
-			*parentGameId = uint(game.ParentGame.ID)
-			if err != nil {
-				return nil, err
-			}
-		}
-		// get version parent game if exists
-		if game.VersionParent != nil && game.VersionParent.ID != game.ID {
-			versionParentId = new(uint)
-			*versionParentId = uint(game.VersionParent.ID)
-			if getParentVersion {
-				if err := fetchGame(game.VersionParent.ID, false); err != nil {
-					if errors.Is(err, igdb.ErrNoResults) {
-						versionParentId = nil
-					} else {
-						return nil, err
-					}
-				}
-			}
-		}
+		game, err = igdb2.IgdbClient.Games.Get(gameId, opts)
 		if err != nil {
 			return nil, err
 		}
-		dbGame = *createBaseGameObject(game, parentGameId, versionParentId)
 	}
-	return &dbGame, nil
+	if game.ParentGame != nil && game.ParentGame.ID != game.ID {
+		parentGameId = new(uint)
+		*parentGameId = uint(game.ParentGame.ID)
+	}
+	// get version parent game if exists
+	if game.VersionParent != nil && game.VersionParent.ID != game.ID {
+		versionParentId = new(uint)
+		*versionParentId = uint(game.VersionParent.ID)
+		if getParentVersion {
+			if err := fetchGame(game.VersionParent.ID, false); err != nil {
+				if errors.Is(err, igdb.ErrNoResults) {
+					versionParentId = nil
+				} else {
+					return nil, err
+				}
+			}
+		}
+	}
+	dbGame := createBaseGameObject(game, parentGameId, versionParentId)
+	if refetchGame && dbErr == nil {
+		dbGame.Rating = existingGame.Rating
+		dbGame.RatingCount = existingGame.RatingCount
+	}
+	return dbGame, nil
 }
 
 func createBaseGameObject(game *igdb.Game, parentGameId *uint, versionParentId *uint) *schema.Game {

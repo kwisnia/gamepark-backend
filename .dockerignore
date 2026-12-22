@@ -1,0 +1,7 @@
+.git
+.env
+.env.*
+tmp
+uploads
+*.exe
+docker-compose*.yml

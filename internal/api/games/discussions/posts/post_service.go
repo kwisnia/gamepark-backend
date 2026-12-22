@@ -3,14 +3,16 @@ package posts
 import (
 	"errors"
 	"fmt"
+
 	"github.com/kwisnia/inzynierka-backend/internal/api/achievements"
 	"github.com/kwisnia/inzynierka-backend/internal/api/achievements/dispatcher"
 	"github.com/kwisnia/inzynierka-backend/internal/api/dashboard/activity"
 	"github.com/kwisnia/inzynierka-backend/internal/api/schema"
 	"github.com/kwisnia/inzynierka-backend/internal/api/user"
-	"github.com/microcosm-cc/bluemonday"
+	"github.com/kwisnia/inzynierka-backend/internal/pkg/config/database"
+	"github.com/kwisnia/inzynierka-backend/internal/pkg/sanitizer"
 	"gorm.io/gorm"
-	"regexp"
+	"gorm.io/gorm/clause"
 )
 
 type PostForm struct {
@@ -30,33 +32,24 @@ type PostWithScore struct {
 	UserScore int `json:"userScore"`
 }
 
-var policy = bluemonday.UGCPolicy()
-
 func CreatePost(userID uint, discussionID uint, postForm PostForm) (*schema.DiscussionPost, error) {
-	policy.AllowAttrs("data-youtube-video").OnElements("div")
-	policy.AllowElements("iframe")
-	policy.AllowAttrs("width").Matching(bluemonday.Number).OnElements("iframe")
-	policy.AllowAttrs("height").Matching(bluemonday.Number).OnElements("iframe")
-	policy.AllowAttrs("src").OnElements("iframe")
-	policy.AllowAttrs("frameborder").Matching(bluemonday.Number).OnElements("iframe")
-	policy.AllowAttrs("allow").Matching(regexp.MustCompile(`[a-z; -]*`)).OnElements("iframe")
-	policy.AllowAttrs("allowfullscreen").OnElements("iframe")
-	userCheck := user.GetBasicUserDetailsByID(userID)
-	if userCheck == nil {
+	if !user.ExistsByID(userID) {
 		return nil, fmt.Errorf("user not found")
 	}
 	post := schema.DiscussionPost{
-		Body:           policy.Sanitize(postForm.Body),
+		Body:           sanitizer.SanitizeHTML(postForm.Body),
 		DiscussionID:   discussionID,
 		CreatorID:      userID,
 		OriginalPostID: postForm.OriginalPostID,
 	}
-	if err := SaveNewPost(&post); err != nil {
-		return nil, err
-	}
-	err := activity.CreateNewActivity(userID, activity.NewPost, map[string]interface{}{
-		"discussionID": discussionID,
-		"postID":       post.ID,
+	err := database.DB.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Create(&post).Error; err != nil {
+			return err
+		}
+		return activity.CreateNewActivityWithTx(tx, userID, activity.NewPost, map[string]interface{}{
+			"discussionID": discussionID,
+			"postID":       post.ID,
+		})
 	})
 	if err != nil {
 		return nil, err
@@ -71,37 +64,56 @@ func CreatePost(userID uint, discussionID uint, postForm PostForm) (*schema.Disc
 	return &post, nil
 }
 
+func enrichPostsWithUsers(posts []schema.DiscussionPost, viewerID uint) ([]PostWithUserDetails, error) {
+	if len(posts) == 0 {
+		return []PostWithUserDetails{}, nil
+	}
+	postIDs := make([]uint, len(posts))
+	userIDSet := make(map[uint]struct{}, len(posts))
+	userIDs := make([]uint, 0, len(posts))
+	for i, p := range posts {
+		postIDs[i] = p.ID
+		if _, ok := userIDSet[p.CreatorID]; !ok {
+			userIDSet[p.CreatorID] = struct{}{}
+			userIDs = append(userIDs, p.CreatorID)
+		}
+	}
+
+	usersMap, err := user.GetBasicUserDetailsByIDs(userIDs)
+	if err != nil {
+		return nil, err
+	}
+	scoresMap, err := GetScoresByUserAndPosts(viewerID, postIDs)
+	if err != nil {
+		return nil, err
+	}
+	replyCountsMap, err := GetReplyCountsForPosts(postIDs)
+	if err != nil {
+		return nil, err
+	}
+
+	postsWithUserDetails := make([]PostWithUserDetails, len(posts))
+	for i, post := range posts {
+		userDetails, ok := usersMap[post.CreatorID]
+		if !ok {
+			return nil, fmt.Errorf("user not found")
+		}
+		postsWithUserDetails[i] = PostWithUserDetails{
+			DiscussionPost: post,
+			User:           userDetails,
+			UserScore:      scoresMap[post.ID],
+			ReplyCount:     replyCountsMap[post.ID],
+		}
+	}
+	return postsWithUserDetails, nil
+}
+
 func GetPostsForDiscussion(pageSize int, page int, discussionID uint, userID uint) ([]PostWithUserDetails, error) {
 	posts, err := GetWithoutRepliesByDiscussionID(discussionID, pageSize, (page-1)*pageSize)
 	if err != nil {
 		return nil, err
 	}
-	postsWithUserDetails := make([]PostWithUserDetails, len(posts))
-	for i, post := range posts {
-		userDetails := user.GetBasicUserDetailsByID(post.CreatorID)
-		if userDetails == nil {
-			return nil, fmt.Errorf("user not found")
-		}
-		score, err := GetScoreByUserAndPost(userID, post.ID)
-		if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
-			return nil, err
-		}
-		scoreValue := 0
-		if score != nil {
-			scoreValue = score.Score
-		}
-		repliesCount, err := GetReplyCountForPost(post.ID)
-		if err != nil {
-			return nil, err
-		}
-		postsWithUserDetails[i] = PostWithUserDetails{
-			DiscussionPost: post,
-			User:           *userDetails,
-			UserScore:      scoreValue,
-			ReplyCount:     repliesCount,
-		}
-	}
-	return postsWithUserDetails, nil
+	return enrichPostsWithUsers(posts, userID)
 }
 
 func GetPostReplies(pageSize int, page int, postID uint, userID uint) ([]PostWithUserDetails, error) {
@@ -109,32 +121,7 @@ func GetPostReplies(pageSize int, page int, postID uint, userID uint) ([]PostWit
 	if err != nil {
 		return nil, err
 	}
-	postsWithUserDetails := make([]PostWithUserDetails, len(posts))
-	for i, post := range posts {
-		userDetails := user.GetBasicUserDetailsByID(post.CreatorID)
-		if userDetails == nil {
-			return nil, fmt.Errorf("user not found")
-		}
-		score, err := GetScoreByUserAndPost(userID, post.ID)
-		if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
-			return nil, err
-		}
-		scoreValue := 0
-		if score != nil {
-			scoreValue = score.Score
-		}
-		repliesCount, err := GetReplyCountForPost(post.ID)
-		if err != nil {
-			return nil, err
-		}
-		postsWithUserDetails[i] = PostWithUserDetails{
-			DiscussionPost: post,
-			User:           *userDetails,
-			UserScore:      scoreValue,
-			ReplyCount:     repliesCount,
-		}
-	}
-	return postsWithUserDetails, nil
+	return enrichPostsWithUsers(posts, userID)
 }
 
 func GetPostByID(id uint, userID uint) (*PostWithScore, error) {
@@ -142,15 +129,16 @@ func GetPostByID(id uint, userID uint) (*PostWithScore, error) {
 	if err != nil {
 		return nil, err
 	}
-	score, err := GetScoreByUserAndPost(userID, post.ID)
-	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
-		return nil, err
-	}
 	scoreValue := 0
-	if score != nil {
-		scoreValue = score.Score
+	if userID > 0 {
+		score, err := GetScoreByUserAndPost(userID, post.ID)
+		if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, err
+		}
+		if score != nil {
+			scoreValue = score.Score
+		}
 	}
-	fmt.Println(scoreValue)
 	return &PostWithScore{
 		DiscussionPost: *post,
 		UserScore:      scoreValue,
@@ -169,14 +157,6 @@ func DeletePost(id uint, userID uint) error {
 }
 
 func UpdatePost(id uint, userID uint, postForm PostForm) (*schema.DiscussionPost, error) {
-	policy.AllowAttrs("data-youtube-video").OnElements("div")
-	policy.AllowElements("iframe")
-	policy.AllowAttrs("width").Matching(bluemonday.Number).OnElements("iframe")
-	policy.AllowAttrs("height").Matching(bluemonday.Number).OnElements("iframe")
-	policy.AllowAttrs("src").OnElements("iframe")
-	policy.AllowAttrs("frameborder").Matching(bluemonday.Number).OnElements("iframe")
-	policy.AllowAttrs("allow").Matching(regexp.MustCompile(`[a-z; -]*`)).OnElements("iframe")
-	policy.AllowAttrs("allowfullscreen").OnElements("iframe")
 	post, err := GetByID(id)
 	if err != nil {
 		return nil, err
@@ -184,7 +164,7 @@ func UpdatePost(id uint, userID uint, postForm PostForm) (*schema.DiscussionPost
 	if post.CreatorID != userID {
 		return nil, fmt.Errorf("user is not the creator of this post")
 	}
-	post.Body = policy.Sanitize(postForm.Body)
+	post.Body = sanitizer.SanitizeHTML(postForm.Body)
 	if err := Update(post); err != nil {
 		return nil, err
 	}
@@ -192,12 +172,10 @@ func UpdatePost(id uint, userID uint, postForm PostForm) (*schema.DiscussionPost
 }
 
 func ScorePost(userID uint, postID uint, score int) error {
-	_, err := GetByID(postID)
-	if err != nil {
+	if _, err := GetByID(postID); err != nil {
 		return err
 	}
-	userDetails := user.GetBasicUserDetailsByID(userID)
-	if userDetails == nil {
+	if !user.ExistsByID(userID) {
 		return fmt.Errorf("user not found")
 	}
 	if score > 0 {
@@ -207,25 +185,27 @@ func ScorePost(userID uint, postID uint, score int) error {
 	} else {
 		return nil
 	}
-	scoredPost, err := GetScoreByUserAndPost(userID, postID)
-	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
-		return err
-	}
-	if scoredPost != nil {
-		err = DeleteScore(scoredPost)
-		if err != nil {
+
+	return database.DB.Transaction(func(tx *gorm.DB) error {
+		var existing schema.PostScore
+		err := tx.Where("user_id = ? AND post_id = ?", userID, postID).First(&existing).Error
+		if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
 			return err
 		}
-		if scoredPost.Score == score {
-			return nil
+		if err == nil {
+			if err := tx.Where("user_id = ? AND post_id = ?", existing.UserID, existing.PostID).Delete(&existing).Error; err != nil {
+				return err
+			}
+			if existing.Score == score {
+				return nil
+			}
 		}
-	}
-	err = CreatePostScore(&schema.PostScore{
-		PostID: postID,
-		Score:  score,
-		UserID: userID,
+		return tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&schema.PostScore{
+			PostID: postID,
+			Score:  score,
+			UserID: userID,
+		}).Error
 	})
-	return err
 }
 
 func GetPostCountForUser(userID uint) (int64, error) {

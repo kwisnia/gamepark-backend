@@ -34,12 +34,12 @@ func GetByGameID(id uint) ([]schema.GameList, error) {
 	return l, nil
 }
 
-func Delete(l *schema.GameList) {
-	database.DB.Delete(l)
+func Delete(l *schema.GameList) error {
+	return database.DB.Delete(l).Error
 }
 
-func Update(l *schema.GameList) {
-	database.DB.Save(l)
+func Update(l *schema.GameList) error {
+	return database.DB.Save(l).Error
 }
 
 func AddGame(l *schema.GameList, g *schema.Game) error {

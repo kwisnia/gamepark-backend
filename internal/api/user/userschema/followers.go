@@ -1,17 +1,19 @@
 package userschema
 
 import (
-	"fmt"
 	"gorm.io/gorm"
 )
 
 type Following struct {
-	UserID   uint
-	Followed uint
+	UserID   uint `gorm:"primaryKey"`
+	Followed uint `gorm:"primaryKey;index"`
 }
 
 // after create hook
 func (f *Following) AfterCreate(tx *gorm.DB) error {
+	if tx.RowsAffected == 0 {
+		return nil
+	}
 	err := tx.Model(&User{}).Where("id = ?", f.UserID).Updates(
 		map[string]interface{}{
 			"following_count": gorm.Expr("following_count + ?", 1),
@@ -28,7 +30,9 @@ func (f *Following) AfterCreate(tx *gorm.DB) error {
 
 // after delete hook
 func (f *Following) AfterDelete(tx *gorm.DB) (err error) {
-	fmt.Println("Halo hook, czemu nie wchodzisz")
+	if tx.RowsAffected == 0 {
+		return nil
+	}
 	err = tx.Model(&User{}).Where("id = ?", f.UserID).Updates(
 		map[string]interface{}{
 			"following_count": gorm.Expr("following_count - ?", 1),
@@ -41,5 +45,4 @@ func (f *Following) AfterDelete(tx *gorm.DB) (err error) {
 			"follower_count": gorm.Expr("follower_count - ?", 1),
 		}).Error
 	return err
-
 }

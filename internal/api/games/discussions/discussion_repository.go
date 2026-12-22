@@ -4,6 +4,7 @@ import (
 	"github.com/kwisnia/inzynierka-backend/internal/api/schema"
 	"github.com/kwisnia/inzynierka-backend/internal/pkg/config/database"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 type GameDiscussionListItem struct {
@@ -15,16 +16,12 @@ type GameDiscussionListItem struct {
 }
 
 func Save(r *schema.GameDiscussion) error {
-	if err := database.DB.Create(r).Error; err != nil {
-		return err
-	}
-	return nil
+	return database.DB.Create(r).Error
 }
 
 func GetPageQuery(pageSize int, offset int) *gorm.DB {
 	query := database.DB.Model(&schema.GameDiscussion{}).
 		Limit(pageSize).Offset(offset).Order("created_at ASC")
-
 	return query
 }
 
@@ -34,6 +31,21 @@ func GetByID(id uint) (*schema.GameDiscussion, error) {
 		return nil, err
 	}
 	return &r, nil
+}
+
+func GetByIDs(ids []uint) (map[uint]schema.GameDiscussion, error) {
+	result := make(map[uint]schema.GameDiscussion, len(ids))
+	if len(ids) == 0 {
+		return result, nil
+	}
+	var list []schema.GameDiscussion
+	if err := database.DB.Where("id IN ?", ids).Find(&list).Error; err != nil {
+		return nil, err
+	}
+	for _, d := range list {
+		result[d.ID] = d
+	}
+	return result, nil
 }
 
 func GetByGameSlug(slug string, pageSize int, offset int) ([]GameDiscussionListItem, error) {
@@ -51,6 +63,21 @@ func GetShortInfo(id uint) (*GameDiscussionListItem, error) {
 		return nil, err
 	}
 	return &discussion, nil
+}
+
+func GetShortInfosByIDs(ids []uint) (map[uint]GameDiscussionListItem, error) {
+	result := make(map[uint]GameDiscussionListItem, len(ids))
+	if len(ids) == 0 {
+		return result, nil
+	}
+	var list []GameDiscussionListItem
+	if err := database.DB.Model(&schema.GameDiscussion{}).Where("id IN ?", ids).Find(&list).Error; err != nil {
+		return nil, err
+	}
+	for _, d := range list {
+		result[d.ID] = d
+	}
+	return result, nil
 }
 
 func GetByUserID(userID uint, pageSize int, offset int) ([]schema.GameDiscussion, error) {
@@ -71,7 +98,7 @@ func GetByGameAndUser(gameSlug string, userID uint) ([]schema.GameDiscussion, er
 }
 
 func CreateDiscussionScore(s *schema.DiscussionScore) error {
-	return database.DB.Create(s).Error
+	return database.DB.Clauses(clause.OnConflict{DoNothing: true}).Create(s).Error
 }
 
 func RemoveDiscussionScore(s *schema.DiscussionScore) error {
@@ -84,6 +111,21 @@ func GetScoreByUserAndDiscussion(userID uint, discussionID uint) (*schema.Discus
 		return nil, err
 	}
 	return &discussion, nil
+}
+
+func GetScoresByUserAndDiscussions(userID uint, discIDs []uint) (map[uint]int, error) {
+	result := make(map[uint]int, len(discIDs))
+	if userID == 0 || len(discIDs) == 0 {
+		return result, nil
+	}
+	var scores []schema.DiscussionScore
+	if err := database.DB.Where("user_id = ? AND discussion_id IN ?", userID, discIDs).Find(&scores).Error; err != nil {
+		return nil, err
+	}
+	for _, s := range scores {
+		result[s.DiscussionID] = s.Score
+	}
+	return result, nil
 }
 
 func Delete(r *schema.GameDiscussion) error {
