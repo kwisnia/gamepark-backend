@@ -1,9 +1,9 @@
 package achievements
 
 import (
-	"github.com/kwisnia/inzynierka-backend/internal/pkg/config/database"
-	"gorm.io/gorm"
 	"time"
+
+	"gorm.io/gorm"
 )
 
 type ConditionType string
@@ -37,22 +37,24 @@ type Achievement struct {
 
 type AchievementCompletion struct {
 	CreatedAt     time.Time `json:"completedAt"`
-	UserID        uint      `json:"userID"`
-	AchievementID uint      `json:"achievementID"`
+	UserID        uint      `gorm:"primaryKey" json:"userID"`
+	AchievementID uint      `gorm:"primaryKey;index" json:"achievementID"`
 }
 
 func (ac *AchievementCompletion) AfterCreate(tx *gorm.DB) (err error) {
+	if tx.RowsAffected == 0 {
+		return nil
+	}
 	var achievement Achievement
 	if err := tx.First(&achievement, ac.AchievementID).Error; err != nil {
 		return err
 	}
-	err = database.DB.Exec("UPDATE user_profiles SET user_score = user_score + ? WHERE user_id = ?", achievement.Points, ac.UserID).Error
+	err = tx.Exec("UPDATE user_profiles SET user_score = user_score + ? WHERE user_id = ?", achievement.Points, ac.UserID).Error
 	if err != nil {
 		return err
 	}
 	// if new user score is higher than BannerUnlock, unlock banner
-	database.DB.Exec("UPDATE user_feature_unlocks SET banner = (case when (select user_score from user_profiles where user_id = ?) >= ? then true else false end),"+
+	return tx.Exec("UPDATE user_feature_unlocks SET banner = (case when (select user_score from user_profiles where user_id = ?) >= ? then true else false end),"+
 		"animated_avatar = (case when (select user_score from user_profiles where user_id = ?) >= ? then true else false end),"+
-		"animated_banner = (case when (select user_score from user_profiles where user_id = ?) >= ? then true else false end) WHERE user_id = ?", ac.UserID, BannerUnlock, ac.UserID, AnimatedAvatarUnlock, ac.UserID, AnimatedBannerUnlock, ac.UserID)
-	return nil
+		"animated_banner = (case when (select user_score from user_profiles where user_id = ?) >= ? then true else false end) WHERE user_id = ?", ac.UserID, BannerUnlock, ac.UserID, AnimatedAvatarUnlock, ac.UserID, AnimatedBannerUnlock, ac.UserID).Error
 }

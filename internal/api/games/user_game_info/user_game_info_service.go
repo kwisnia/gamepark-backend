@@ -2,6 +2,7 @@ package user_game_info
 
 import (
 	"errors"
+
 	"github.com/kwisnia/inzynierka-backend/internal/api/games"
 	"github.com/kwisnia/inzynierka-backend/internal/api/games/lists"
 	"github.com/kwisnia/inzynierka-backend/internal/api/games/reviews"
@@ -16,15 +17,15 @@ type UserGameDetails struct {
 }
 
 func GetUserGameInfo(slug string, userID uint) (*UserGameDetails, error) {
-	game, err := games.GetGameBySlug(slug)
+	gameID, err := games.GetGameIDBySlug(slug)
 	if err != nil {
 		return nil, err
 	}
-	listsWhereGameIs, err := lists.GetUsersListsWhereGameIs(game.ID, userID)
+	listsWhereGameIs, err := lists.GetUsersListsWhereGameIs(gameID, userID)
 	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, err
 	}
-	userGameReview, err := reviews.GetUserGameReview(game.Slug, userID)
+	userGameReview, err := reviews.GetUserGameReview(slug, userID)
 	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, err
 	}
@@ -50,5 +51,4 @@ func GetUserGameInfo(slug string, userID uint) (*UserGameDetails, error) {
 			MarkedAsHelpful: err == nil,
 		},
 	}, nil
-
 }

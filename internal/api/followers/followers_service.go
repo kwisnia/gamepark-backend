@@ -3,106 +3,113 @@ package followers
 import (
 	"errors"
 	"fmt"
+
 	"github.com/kwisnia/inzynierka-backend/internal/api/user"
 	"github.com/kwisnia/inzynierka-backend/internal/api/user/userschema"
 	"gorm.io/gorm"
 )
 
 func FollowUser(userID uint, followUsername string) error {
-	userCheck := user.GetByUsername(followUsername)
-	if userCheck == nil {
+	targetID, err := user.GetIDByUsername(followUsername)
+	if err != nil {
 		return fmt.Errorf("user not found")
 	}
-	followCheck, err := GetFollowConnection(userID, userCheck.ID)
-	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
-		return err
+	if userID == targetID {
+		return fmt.Errorf("cannot follow yourself")
 	}
-	if followCheck != nil {
-		return nil
-	}
-	err = CreateFollowing(&userschema.Following{
+	return CreateFollowing(&userschema.Following{
 		UserID:   userID,
-		Followed: userCheck.ID,
+		Followed: targetID,
 	})
-	if err != nil {
-		return err
-	}
-	return nil
 }
 
 func UnfollowUser(userID uint, followUsername string) error {
-	userCheck := user.GetByUsername(followUsername)
-	if userCheck == nil {
+	targetID, err := user.GetIDByUsername(followUsername)
+	if err != nil {
 		return fmt.Errorf("user not found")
 	}
-	followCheck, err := GetFollowConnection(userID, userCheck.ID)
-	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
-		return err
-	}
-	if followCheck == nil {
-		return nil
-	}
-	if err = DeleteFollowing(followCheck); err != nil {
-		return err
-	}
-	return nil
+	return DeleteFollowing(&userschema.Following{
+		UserID:   userID,
+		Followed: targetID,
+	})
 }
 
-func GetUserFollowers(username string, pageSize int, page int) ([]user.BasicUserDetails, error) {
-	userCheck := user.GetByUsername(username)
-	if userCheck == nil {
+func GetUserFollowers(username string, pageSize int, page int, viewerID uint) ([]user.BasicUserDetails, error) {
+	targetID, err := user.GetIDByUsername(username)
+	if err != nil {
 		return nil, fmt.Errorf("user not found")
 	}
 	offset := pageSize * (page - 1)
-	followers, err := GetFollowersByUser(userCheck.ID, pageSize, offset)
+	followers, err := GetFollowersByUser(targetID, pageSize, offset)
 	if err != nil {
 		return nil, err
 	}
-	users := make([]user.BasicUserDetails, len(followers))
-	for i, follower := range followers {
-		userDetails := user.GetBasicUserDetailsByID(follower.UserID)
-		if userDetails == nil {
-			return nil, fmt.Errorf("user not found")
+	if len(followers) == 0 {
+		return []user.BasicUserDetails{}, nil
+	}
+	followerIDs := make([]uint, len(followers))
+	for i, f := range followers {
+		followerIDs[i] = f.UserID
+	}
+	usersMap, err := user.GetBasicUserDetailsByIDs(followerIDs)
+	if err != nil {
+		return nil, err
+	}
+	users := make([]user.BasicUserDetails, 0, len(followers))
+	for _, f := range followers {
+		if details, ok := usersMap[f.UserID]; ok {
+			users = append(users, details)
 		}
-		users[i] = *userDetails
+	}
+	if err := user.PopulateIsFollowed(viewerID, users); err != nil {
+		return nil, err
 	}
 	return users, nil
 }
 
-func GetUserFollowing(username string, pageSize int, page int) ([]user.BasicUserDetails, error) {
-	userCheck := user.GetByUsername(username)
-	if userCheck == nil {
+func GetUserFollowing(username string, pageSize int, page int, viewerID uint) ([]user.BasicUserDetails, error) {
+	targetID, err := user.GetIDByUsername(username)
+	if err != nil {
 		return nil, fmt.Errorf("user not found")
 	}
 	offset := pageSize * (page - 1)
-	following, err := GetFollowingByUser(userCheck.ID, pageSize, offset)
+	following, err := GetFollowingByUser(targetID, pageSize, offset)
 	if err != nil {
 		return nil, err
 	}
-	users := make([]user.BasicUserDetails, len(following))
-	for i, followingUser := range following {
-		userDetails := user.GetBasicUserDetailsByID(followingUser.Followed)
-		if userDetails == nil {
-			return nil, fmt.Errorf("user not found")
+	if len(following) == 0 {
+		return []user.BasicUserDetails{}, nil
+	}
+	followedIDs := make([]uint, len(following))
+	for i, f := range following {
+		followedIDs[i] = f.Followed
+	}
+	usersMap, err := user.GetBasicUserDetailsByIDs(followedIDs)
+	if err != nil {
+		return nil, err
+	}
+	users := make([]user.BasicUserDetails, 0, len(following))
+	for _, f := range following {
+		if details, ok := usersMap[f.Followed]; ok {
+			users = append(users, details)
 		}
-		users[i] = *userDetails
+	}
+	if err := user.PopulateIsFollowed(viewerID, users); err != nil {
+		return nil, err
 	}
 	return users, nil
 }
 
 func CheckFollowConnection(userID uint, followUsername string) bool {
-	userCheck := user.GetByUsername(followUsername)
-	if userCheck == nil {
+	targetID, err := user.GetIDByUsername(followUsername)
+	if err != nil {
 		return false
 	}
-	followCheck, err := GetFollowConnection(userID, userCheck.ID)
+	followCheck, err := GetFollowConnection(userID, targetID)
 	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
 		return false
 	}
-	if followCheck == nil {
-		return false
-	}
-	return true
+	return followCheck != nil
 }
 
 func GetAllFollowingsForUser(userID uint) ([]userschema.Following, error) {

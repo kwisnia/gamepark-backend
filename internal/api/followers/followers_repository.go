@@ -4,10 +4,12 @@ import (
 	"github.com/kwisnia/inzynierka-backend/internal/api/user/userschema"
 	"github.com/kwisnia/inzynierka-backend/internal/pkg/config/database"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 func GetPageQuery(pageSize int, offset int) *gorm.DB {
 	query := database.DB.Model(&userschema.Following{}).
+		Order("user_id ASC, followed ASC").
 		Limit(pageSize).Offset(offset)
 	return query
 }
@@ -31,11 +33,15 @@ func GetFollowingByUser(userID uint, pageSize int, offset int) ([]userschema.Fol
 }
 
 func CreateFollowing(following *userschema.Following) error {
-	return database.DB.Create(following).Error
+	return database.DB.Transaction(func(tx *gorm.DB) error {
+		return tx.Clauses(clause.OnConflict{DoNothing: true}).Create(following).Error
+	})
 }
 
 func DeleteFollowing(following *userschema.Following) error {
-	return database.DB.Where("user_id = ? AND followed = ?", following.UserID, following.Followed).Delete(following).Error
+	return database.DB.Transaction(func(tx *gorm.DB) error {
+		return tx.Where("user_id = ? AND followed = ?", following.UserID, following.Followed).Delete(following).Error
+	})
 }
 
 func GetFollowConnection(userID uint, followedID uint) (*userschema.Following, error) {

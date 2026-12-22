@@ -1,21 +1,17 @@
 package dashboard
 
 import (
-	"github.com/gin-gonic/gin"
 	"net/http"
-	"strconv"
+
+	"github.com/gin-gonic/gin"
+	"github.com/kwisnia/inzynierka-backend/internal/pkg/pagination"
 )
 
 func GetActivitiesFromFollowedHandler(c *gin.Context) {
 	userID := c.MustGet("userID").(uint)
-	pageSize, err := strconv.Atoi(c.DefaultQuery("pageSize", "50"))
+	pageSize, page, err := pagination.Parse(c, 50)
 	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"message": "Invalid page size"})
-		return
-	}
-	page, err := strconv.Atoi(c.DefaultQuery("page", "1"))
-	if err != nil || page < 1 {
-		c.JSON(http.StatusBadRequest, gin.H{"message": "Invalid after"})
+		c.JSON(http.StatusBadRequest, gin.H{"message": err.Error()})
 		return
 	}
 	activities, err := GetNewestActivitiesFromFollowedUsers(userID, pageSize, page)

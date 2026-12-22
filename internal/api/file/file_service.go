@@ -10,7 +10,7 @@ func UploadImage(file *multipart.FileHeader) (string, error) {
 	if file == nil {
 		return "", fmt.Errorf("invalid file")
 	}
-	filePath, err := uploader.UploadFile("gamepark-images", *file)
+	filePath, err := uploader.UploadFile(*file)
 	if err != nil {
 		return "", err
 	}

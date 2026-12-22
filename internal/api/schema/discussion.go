@@ -20,12 +20,15 @@ type GameDiscussion struct {
 }
 
 type DiscussionScore struct {
-	DiscussionID uint
-	UserID       uint
+	DiscussionID uint `gorm:"primaryKey"`
+	UserID       uint `gorm:"primaryKey;index"`
 	Score        int
 }
 
 func (h *DiscussionScore) AfterCreate(tx *gorm.DB) error {
+	if tx.RowsAffected == 0 {
+		return nil
+	}
 	err := tx.Model(&GameDiscussion{}).Where("id = ?", h.DiscussionID).Updates(map[string]any{
 		"score": gorm.Expr("score + ?", h.Score),
 	}).Error
@@ -33,6 +36,9 @@ func (h *DiscussionScore) AfterCreate(tx *gorm.DB) error {
 }
 
 func (h *DiscussionScore) AfterDelete(tx *gorm.DB) error {
+	if tx.RowsAffected == 0 {
+		return nil
+	}
 	err := tx.Model(&GameDiscussion{}).Where("id = ?", h.DiscussionID).Updates(map[string]any{
 		"score": gorm.Expr("score + ?", h.Score*-1),
 	}).Error
@@ -54,12 +60,15 @@ type DiscussionPost struct {
 }
 
 type PostScore struct {
-	PostID uint
-	UserID uint
+	PostID uint `gorm:"primaryKey"`
+	UserID uint `gorm:"primaryKey;index"`
 	Score  int
 }
 
 func (h *PostScore) AfterCreate(tx *gorm.DB) error {
+	if tx.RowsAffected == 0 {
+		return nil
+	}
 	err := tx.Model(&DiscussionPost{}).Where("id = ?", h.PostID).Updates(map[string]any{
 		"score": gorm.Expr("score + ?", h.Score),
 	}).Error
@@ -67,6 +76,9 @@ func (h *PostScore) AfterCreate(tx *gorm.DB) error {
 }
 
 func (h *PostScore) AfterDelete(tx *gorm.DB) error {
+	if tx.RowsAffected == 0 {
+		return nil
+	}
 	err := tx.Model(&DiscussionPost{}).Where("id = ?", h.PostID).Updates(map[string]any{
 		"score": gorm.Expr("score + ?", h.Score*-1),
 	}).Error

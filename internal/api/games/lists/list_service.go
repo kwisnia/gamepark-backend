@@ -2,11 +2,13 @@ package lists
 
 import (
 	"errors"
+
 	"github.com/kwisnia/inzynierka-backend/internal/api/achievements"
 	"github.com/kwisnia/inzynierka-backend/internal/api/achievements/dispatcher"
 	"github.com/kwisnia/inzynierka-backend/internal/api/games"
 	"github.com/kwisnia/inzynierka-backend/internal/api/schema"
 	"github.com/kwisnia/inzynierka-backend/internal/api/user"
+	"gorm.io/gorm"
 )
 
 type GameListDetails struct {
@@ -16,11 +18,11 @@ type GameListDetails struct {
 }
 
 func GetUserLists(userName string) ([]schema.GameList, error) {
-	userCheck := user.GetByUsername(userName)
-	if userCheck == nil {
+	userID, err := user.GetIDByUsername(userName)
+	if err != nil {
 		return nil, errors.New("user not found")
 	}
-	lists, err := GetByOwnerID(userCheck.ID)
+	lists, err := GetByOwnerID(userID)
 	if err != nil {
 		return nil, err
 	}
@@ -71,15 +73,11 @@ func AddGameToList(listId int, gameSlug string, requestingUserID uint) error {
 	if list.Owner != requestingUserID {
 		return errors.New("you are not the owner of this list")
 	}
-	game, err := games.GetGameBySlug(gameSlug)
+	gameID, err := games.GetGameIDBySlug(gameSlug)
 	if err != nil {
 		return err
 	}
-	err = AddGame(list, &game)
-	if err != nil {
-		return err
-	}
-	return nil
+	return AddGame(list, &schema.Game{Model: gorm.Model{ID: gameID}})
 }
 
 func DeleteList(listId int, requestingUserID uint) error {
@@ -90,8 +88,7 @@ func DeleteList(listId int, requestingUserID uint) error {
 	if list.Owner != requestingUserID {
 		return errors.New("you are not the owner of this list")
 	}
-	Delete(list)
-	return nil
+	return Delete(list)
 }
 
 func UpdateList(listId int, listDetails ListForm, requestingUserID uint) error {
@@ -104,8 +101,7 @@ func UpdateList(listId int, listDetails ListForm, requestingUserID uint) error {
 	}
 	list.Name = listDetails.Name
 	list.Description = listDetails.Description
-	Update(list)
-	return nil
+	return Update(list)
 }
 
 func DeleteGameFromList(listId int, gameSlug string, requestingUserID uint) error {
@@ -116,15 +112,11 @@ func DeleteGameFromList(listId int, gameSlug string, requestingUserID uint) erro
 	if list.Owner != requestingUserID {
 		return errors.New("you are not the owner of this list")
 	}
-	game, err := games.GetGameBySlug(gameSlug)
+	gameID, err := games.GetGameIDBySlug(gameSlug)
 	if err != nil {
 		return err
 	}
-	err = RemoveGame(list, &game)
-	if err != nil {
-		return err
-	}
-	return nil
+	return RemoveGame(list, &schema.Game{Model: gorm.Model{ID: gameID}})
 }
 
 func CountByUser(userID uint) (int64, error) {

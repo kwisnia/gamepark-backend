@@ -1,9 +1,9 @@
 package schema
 
 import (
-	"fmt"
-	"gorm.io/gorm"
 	"time"
+
+	"gorm.io/gorm"
 )
 
 type GameCompletion struct {
@@ -46,11 +46,14 @@ func (r *GameReview) AfterDelete(tx *gorm.DB) error {
 }
 
 type ReviewHelpful struct {
-	ReviewID uint
-	UserID   uint
+	ReviewID uint `gorm:"primaryKey"`
+	UserID   uint `gorm:"primaryKey;index"`
 }
 
 func (h *ReviewHelpful) AfterCreate(tx *gorm.DB) error {
+	if tx.RowsAffected == 0 {
+		return nil
+	}
 	err := tx.Model(&GameReview{}).Where("id = ?", h.ReviewID).Updates(map[string]any{
 		"helpful_count": gorm.Expr("helpful_count + ?", 1),
 	}).Error
@@ -58,9 +61,11 @@ func (h *ReviewHelpful) AfterCreate(tx *gorm.DB) error {
 }
 
 func (h *ReviewHelpful) AfterDelete(tx *gorm.DB) error {
+	if tx.RowsAffected == 0 {
+		return nil
+	}
 	err := tx.Model(&GameReview{}).Where("id = ?", h.ReviewID).Updates(map[string]any{
 		"helpful_count": gorm.Expr("helpful_count - ?", 1),
 	}).Error
-	fmt.Println(err)
 	return err
 }

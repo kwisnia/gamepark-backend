@@ -1,35 +1,29 @@
 package discussions
 
 import (
-	"fmt"
-	"github.com/gin-gonic/gin"
-	"github.com/kwisnia/inzynierka-backend/internal/api/games/discussions/posts"
 	"net/http"
 	"strconv"
+
+	"github.com/gin-gonic/gin"
+	"github.com/kwisnia/inzynierka-backend/internal/api/games/discussions/posts"
+	"github.com/kwisnia/inzynierka-backend/internal/pkg/pagination"
 )
 
 type CreateDiscussionForm struct {
-	Title string
-	Body  string
+	Title string `json:"title" binding:"required"`
+	Body  string `json:"body" binding:"required"`
 }
 
 type ScoreForm struct {
-	Score int
+	Score int `json:"score"`
 }
-
-// TODO: Handle errors in a better way than comparing strings
 
 func GetDiscussionsForGameHandler(c *gin.Context) {
 	gameSlug := c.Param("slug")
 	userID := c.GetUint("userID")
-	pageSize, err := strconv.Atoi(c.DefaultQuery("pageSize", "50"))
+	pageSize, page, err := pagination.Parse(c, 50)
 	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"message": "Invalid page size"})
-		return
-	}
-	page, err := strconv.Atoi(c.DefaultQuery("page", "1"))
-	if err != nil || page < 1 {
-		c.JSON(http.StatusBadRequest, gin.H{"message": "Invalid after"})
+		c.JSON(http.StatusBadRequest, gin.H{"message": err.Error()})
 		return
 	}
 	discussions, err := GetDiscussionsForGame(pageSize, page, gameSlug, userID)
@@ -66,15 +60,9 @@ func CreateDiscussionHandler(c *gin.Context) {
 func GetDiscussionsForUserHandler(c *gin.Context) {
 	userID := c.GetUint("userID")
 	username := c.Param("userName")
-	fmt.Println("UserID", userID)
-	pageSize, err := strconv.Atoi(c.DefaultQuery("pageSize", "50"))
+	pageSize, page, err := pagination.Parse(c, 50)
 	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"message": "Invalid page size"})
-		return
-	}
-	page, err := strconv.Atoi(c.DefaultQuery("page", "1"))
-	if err != nil || page < 1 {
-		c.JSON(http.StatusBadRequest, gin.H{"message": "Invalid after"})
+		c.JSON(http.StatusBadRequest, gin.H{"message": err.Error()})
 		return
 	}
 	discussions, err := GetDiscussionsForUser(pageSize, page, username, userID)
@@ -151,19 +139,14 @@ func ScoreDiscussionHandler(c *gin.Context) {
 
 func GetDiscussionPostsHandler(c *gin.Context) {
 	discussionID, err := strconv.Atoi(c.Param("discussionId"))
-	userID := c.GetUint("userID")
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"message": "Invalid discussion id"})
 		return
 	}
-	pageSize, err := strconv.Atoi(c.DefaultQuery("pageSize", "50"))
+	userID := c.GetUint("userID")
+	pageSize, page, err := pagination.Parse(c, 50)
 	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"message": "Invalid page size"})
-		return
-	}
-	page, err := strconv.Atoi(c.DefaultQuery("page", "1"))
-	if err != nil || page < 1 {
-		c.JSON(http.StatusBadRequest, gin.H{"message": "Invalid after"})
+		c.JSON(http.StatusBadRequest, gin.H{"message": err.Error()})
 		return
 	}
 	discussionPosts, err := posts.GetPostsForDiscussion(pageSize, page, uint(discussionID), userID)
@@ -188,7 +171,6 @@ func CreateDiscussionPostHandler(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"message": err.Error()})
 		return
 	}
-	fmt.Println(postForm.Body)
 	post, err := posts.CreatePost(userID, uint(discussionID), posts.PostForm{
 		OriginalPostID: postForm.OriginalPostID,
 		Body:           postForm.Body,
@@ -267,19 +249,14 @@ func ScoreDiscussionPostHandler(c *gin.Context) {
 
 func GetDiscussionPostRepliesHandler(c *gin.Context) {
 	postID, err := strconv.Atoi(c.Param("postId"))
-	userID := c.GetUint("userID")
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"message": "Invalid post id"})
 		return
 	}
-	pageSize, err := strconv.Atoi(c.DefaultQuery("pageSize", "50"))
+	userID := c.GetUint("userID")
+	pageSize, page, err := pagination.Parse(c, 50)
 	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"message": "Invalid page size"})
-		return
-	}
-	page, err := strconv.Atoi(c.DefaultQuery("page", "1"))
-	if err != nil || page < 1 {
-		c.JSON(http.StatusBadRequest, gin.H{"message": "Invalid after"})
+		c.JSON(http.StatusBadRequest, gin.H{"message": err.Error()})
 		return
 	}
 	postReplies, err := posts.GetPostReplies(pageSize, page, uint(postID), userID)

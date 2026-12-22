@@ -1,3 +1,5 @@
+//go:build ignore
+
 package main
 
 import (
@@ -22,9 +24,8 @@ var externalCategories []schema.ExternalCategory
 
 func main() {
 	var err error
-	err = godotenv.Load()
-	if err != nil {
-		log.Fatal("Error loading .env file")
+	if err = godotenv.Load(); err != nil {
+		log.Printf("Warning: .env file not loaded (%v); using environment variables", err)
 	}
 	client = igdb.NewClient(os.Getenv("IGDB_CLIENT_ID"), os.Getenv("IGDB_ACCESS_TOKEN"), nil)
 	database.SetupDB()

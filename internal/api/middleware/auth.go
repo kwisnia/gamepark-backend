@@ -4,6 +4,7 @@ import (
 	"net/http"
 
 	"github.com/gin-gonic/gin"
+	"github.com/kwisnia/inzynierka-backend/internal/pkg/wsticket"
 	"github.com/kwisnia/inzynierka-backend/pkg/crypto"
 )
 
@@ -42,21 +43,17 @@ func AuthOptional() gin.HandlerFunc {
 	}
 }
 
-func QueryAuthRequired() gin.HandlerFunc {
+// WSAuthRequired validates a short-lived one-time WebSocket ticket from ?ticket=...
+func WSAuthRequired() gin.HandlerFunc {
 	return func(c *gin.Context) {
-		authorizationHeader := c.Query("authorization")
-		if authorizationHeader == "" {
+		ticket := c.Query("ticket")
+		userID, userName, ok := wsticket.ConsumeTicket(ticket)
+		if !ok {
 			c.AbortWithStatus(http.StatusUnauthorized)
 			return
 		}
-		userName, userID, valid := crypto.ValidateToken(authorizationHeader)
-		if !valid {
-			c.AbortWithStatus(http.StatusUnauthorized)
-			return
-		} else {
-			c.Set("userName", *userName)
-			c.Set("userID", *userID)
-			c.Next()
-		}
+		c.Set("userName", userName)
+		c.Set("userID", userID)
+		c.Next()
 	}
 }

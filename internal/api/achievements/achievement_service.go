@@ -2,13 +2,14 @@ package achievements
 
 import (
 	"encoding/json"
+
 	"github.com/kwisnia/inzynierka-backend/internal/pkg/config/database"
 )
 
-func CompleteAchievement(userID uint, achievementID uint) error {
+func CompleteAchievement(userID uint, achievementID uint) (bool, error) {
 	_, err := GetByID(achievementID)
 	if err != nil {
-		return err
+		return false, err
 	}
 	return CreateAchievementCompletion(userID, achievementID)
 }
